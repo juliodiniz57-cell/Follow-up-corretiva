@@ -198,6 +198,13 @@ tr.row-semdata { background: #fafbfc; }
 .empty-state { text-align: center; color: var(--color-text-muted); padding: 40px 0; }
 .record-count { margin-top: 10px; font-size: 12.5px; color: var(--color-text-muted); }
 .sync-status { margin-top: 4px; font-size: 12px; color: var(--color-text-muted); }
+.sync-local-alert { display:none; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 14px; padding:11px 14px; background:#fff7e6; border:1px solid #f0c36d; border-left:5px solid #0f6c4a; border-radius:9px; color:#6b4a00; font-size:13px; }
+.sync-local-alert.show { display:flex; }
+.sync-local-alert strong { color:#0f6c4a; }
+.sync-local-alert .sync-alert-actions { margin-left:auto; display:flex; gap:8px; flex-wrap:wrap; }
+.sync-local-alert button { border:1px solid #0f6c4a; background:#0f6c4a; color:#fff; border-radius:7px; padding:6px 11px; cursor:pointer; font-weight:700; font-size:12.5px; }
+.sync-local-alert button.secundario { background:#fff; color:#0f6c4a; }
+.sync-local-alert button:hover { filter:brightness(1.08); }
 .sync-status.ok { color: #1e7d38; }
 .sync-status.err { color: #b02a2a; }
 .sync-status.busy { color: #a35a00; }
@@ -777,6 +784,13 @@ body.portal-mode #portalHome { display:block; }
 </header>
 
 <main class="container" id="appMain">
+  <div id="syncLocalAlert" class="sync-local-alert" role="alert">
+    <span id="syncLocalAlertText"></span>
+    <span class="sync-alert-actions">
+      <button type="button" id="btnSyncAlertNow">Sincronizar agora</button>
+      <button type="button" id="btnSyncAlertBackup" class="secundario">Exportar backup</button>
+    </span>
+  </div>
   <section class="dashboard" id="dashboard">
     <div class="card card-total kpi-interactive" data-kpi-filter="" tabindex="0" title="Clique para mostrar todas as OMs">
       <span class="card-value" id="kpiTotal">0</span><span class="card-label">Total de OMs</span><span class="kpi-hint">Clique para ver todas</span>
@@ -994,11 +1008,12 @@ body.portal-mode #portalHome { display:block; }
       <h3 style="margin:0 0 6px;font-size:14px;">Transferência manual (sem internet)</h3>
       <p style="margin:0 0 12px;color:var(--color-text-muted);font-size:12.5px;">Se a sincronização automática não funcionar na sua rede (comum em redes de empresa), copie os dados de um dispositivo e cole no outro. Envie o texto copiado por WhatsApp, e-mail etc.</p>
       <button type="button" id="btnManualExport" class="btn btn-ghost" style="width:100%;margin-bottom:10px;">Copiar dados deste dispositivo</button>
+      <button type="button" id="btnExportBackup" class="btn btn-ghost" style="width:100%;margin-bottom:10px;">Exportar backup local (JSON)</button>
       <div class="form-field" style="margin-bottom:10px;">
         <label>Colar dados recebidos de outro dispositivo</label>
         <textarea id="fManualImport" rows="3" placeholder="Cole aqui o texto copiado do outro dispositivo" style="width:100%;font-size:12px;"></textarea>
       </div>
-      <button type="button" id="btnManualImport" class="btn btn-primary" style="width:100%;">Importar e substituir os dados deste dispositivo</button>
+      <button type="button" id="btnManualImport" class="btn btn-primary" style="width:100%;">Importar e juntar com os dados deste dispositivo</button>
       <p id="manualMsg" style="display:none;font-size:12.5px;margin:12px 0 0;"></p>
     </div>
     <div class="modal-footer">
@@ -1289,6 +1304,9 @@ function loadRegistros() {
   saveRegistros();
 }
 function saveRegistros() { safeSetItem(STORAGE_KEY, JSON.stringify(registros)); }
+function safeRemoveItem(key) {
+  try { localStorage.removeItem(key); } catch(e) { delete _memoryStorage[key]; }
+}
 
 // ===================== SINCRONIZAÇÃO ENTRE DISPOSITIVOS =====================
 // Backend: Supabase REST API (GitHub Pages -> Supabase via HTTPS/CORS).
@@ -1464,6 +1482,153 @@ let syncId = safeGetItem(SYNC_ID_KEY) || null;
 let syncPollTimer = null;
 let syncBusy = false;
 
+// ===================== JUNCAO SEGURA LOCAL + SERVIDOR =====================
+// Correcao 14/12/2026: sincronizar NUNCA substitui a copia local apagando
+// registros que só existam neste aparelho. Regras (criterio do Julio):
+// - O numero da OM (ordem) e a chave unica: OM repetida mantém só UM registro.
+// - Registro que só existe localmente sobe para o servidor e aparece p/ todos.
+// - Conflito na mesma OM com conteudo diferente: não ha carimbo confiavel de
+//   edicao (updated_at do servidor nunca atualiza e a copia local não tem
+//   data), entao prevalece a versão do SERVIDOR e a versão local fica salva
+//   no backup automático, com aviso na tela. Nada é apagado silenciosamente.
+// - Registro sem numero de OM (não deveria existir) e juntado pelo id, para
+//   não ser perdido nem duplicado.
+const BACKUP_INDEX_KEY = "followup_corretiva_backups_index";
+const BACKUP_PREFIX = "followup_corretiva_backup_";
+let syncServerCount = null;      // contagem oficial conhecida do servidor
+let syncPendentesLocais = 0;     // registros só locais ainda não enviados
+let syncUltimosConflitos = 0;    // conflitos da última junção (versão local no backup)
+
+function chaveOm(r) { return String((r && r.ordem) || "").trim().toLowerCase(); }
+function chaveRegistro(r) { const om = chaveOm(r); return om ? "om:" + om : "id:" + String((r && r.id) || ""); }
+const CAMPOS_REGISTRO = ["ordem","requisicao","pedido","equipamento","criadoPor","statusSap","custoPlan","fornecedor","textoBreve","observacao","dataPrevista","atendida"];
+function assinaturaRegistro(r) {
+  return CAMPOS_REGISTRO.map(c => {
+    let v = r ? r[c] : null;
+    if (c === "custoPlan") v = Number(v) || 0;
+    if (c === "atendida") v = !!v;
+    return String(v == null ? "" : v).trim();
+  }).join("|");
+}
+function completudeRegistro(r) {
+  return CAMPOS_REGISTRO.reduce((n,c)=> n + (String((r && r[c]) == null ? "" : r[c]).trim() ? 1 : 0), 0);
+}
+// Deduplica por OM mantendo um so: o mais completo; empate fica o primeiro.
+function deduplicarPorOm(lista) {
+  const mapa = new Map(); let removidas = 0;
+  (lista || []).forEach(r => {
+    if (!r) return;
+    const k = chaveRegistro(r);
+    if (!mapa.has(k)) { mapa.set(k, r); return; }
+    removidas++;
+    if (completudeRegistro(r) > completudeRegistro(mapa.get(k))) mapa.set(k, r);
+  });
+  return { lista: [...mapa.values()], removidas };
+}
+// Junta base + outra por OM. A BASE vence conflito de conteudo; registros que
+// só existem em "outra" entram na uniao (soOutra) para serem enviados.
+function mesclarListas(base, outra) {
+  const b = deduplicarPorOm(base), o = deduplicarPorOm(outra);
+  const mapa = new Map(b.lista.map(r => [chaveRegistro(r), r]));
+  const soOutra = [], conflitos = [];
+  o.lista.forEach(r => {
+    const k = chaveRegistro(r);
+    if (!mapa.has(k)) { mapa.set(k, r); soOutra.push(r); }
+    else if (assinaturaRegistro(mapa.get(k)) !== assinaturaRegistro(r)) conflitos.push(r);
+  });
+  const uniao = [...mapa.values()].sort((x,y)=>String(x.ordem||"").localeCompare(String(y.ordem||""), undefined, {numeric:true}));
+  return { uniao, soOutra, conflitos, duplicadasRemovidas: b.removidas + o.removidas };
+}
+function backupLocalAntesSync(motivo) {
+  if (!Array.isArray(registros) || !registros.length) return null;
+  const agora = new Date();
+  const chave = BACKUP_PREFIX + agora.toISOString().replace(/[:.]/g,"-");
+  safeSetItem(chave, JSON.stringify({ criadoEm: agora.toISOString(), motivo: motivo || "sincronização", total: registros.length, registros }));
+  let indice = [];
+  try { indice = JSON.parse(safeGetItem(BACKUP_INDEX_KEY) || "[]"); } catch(e) { indice = []; }
+  if (!Array.isArray(indice)) indice = [];
+  indice = indice.filter(k => k !== chave); indice.push(chave);
+  while (indice.length > 5) safeRemoveItem(indice.shift());
+  safeSetItem(BACKUP_INDEX_KEY, JSON.stringify(indice));
+  return chave;
+}
+function ultimoBackupLocal() {
+  let indice = [];
+  try { indice = JSON.parse(safeGetItem(BACKUP_INDEX_KEY) || "[]"); } catch(e) { indice = []; }
+  for (let i = (indice || []).length - 1; i >= 0; i--) {
+    const raw = safeGetItem(indice[i]);
+    if (raw) { try { return JSON.parse(raw); } catch(e) {} }
+  }
+  return null;
+}
+function exportarBackupLocal() {
+  const backup = ultimoBackupLocal();
+  const dados = backup && Array.isArray(backup.registros) ? backup.registros : registros;
+  const payload = JSON.stringify({ exportadoEm: new Date().toISOString(), total: dados.length,
+    origem: backup ? ("backup de " + backup.criadoEm) : "copia atual deste aparelho", registros: dados }, null, 2);
+  const blob = new Blob([payload], { type: "application/json" });
+  const a = document.createElement("a");
+  const h = new Date();
+  a.href = URL.createObjectURL(blob);
+  a.download = "backup-corretiva-" + h.getFullYear() + "-" + String(h.getMonth()+1).padStart(2,"0") + "-" + String(h.getDate()).padStart(2,"0") + ".json";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+}
+function atualizarAvisoSyncLocal() {
+  const box = document.getElementById("syncLocalAlert");
+  const txt = document.getElementById("syncLocalAlertText");
+  if (!box || !txt) return;
+  const local = Array.isArray(registros) ? registros.length : 0;
+  const servidor = syncServerCount == null ? "ainda não conferido" : (syncServerCount + " registro(s) no servidor");
+  let html = "";
+  if (!syncId) {
+    html = "<strong>⚠️ Este aparelho não está sincronizado.</strong> " + local + " registro(s) neste aparelho · " + servidor +
+      ". O que for criado aqui não aparece para a equipe até sincronizar. Ao sincronizar, os dados são <strong>juntados</strong> (nada é apagado) e um backup automático é guardado antes.";
+  } else if (syncPendentesLocais > 0) {
+    html = "<strong>⚠️ " + syncPendentesLocais + " registro(s) só neste aparelho</strong> ainda não subiram para o servidor (" + servidor +
+      " · " + local + " neste aparelho). Toque em Sincronizar agora para enviar sem apagar nada.";
+  } else if (syncUltimosConflitos > 0) {
+    html = "<strong>⚠️ " + syncUltimosConflitos + " OM(s) estavam diferentes</strong> entre este aparelho e o servidor; valeu a versão do servidor e a versão deste aparelho ficou guardada no backup automático (botão Exportar backup).";
+  }
+  txt.innerHTML = html;
+  box.classList.toggle("show", !!html);
+}
+async function conferirContagemServidor() {
+  try { const dados = await supabaseBuscarTodos(); syncServerCount = dados.length; } catch(e) { /* mantém desconhecido */ }
+  atualizarAvisoSyncLocal();
+}
+// Sincroniza juntando: baixa o servidor, faz a uniao por OM com a copia local,
+// guarda backup antes de alterar a copia local e envia os registros só locais.
+async function sincronizarMesclando() {
+  const servidor = await supabaseBuscarTodos();
+  const localAntes = Array.isArray(registros) ? registros : [];
+  const m = mesclarListas(servidor, localAntes);
+  const alterouLocal = m.uniao.length !== localAntes.length || m.conflitos.length > 0 || m.duplicadasRemovidas > 0 ||
+    m.uniao.some(r => !localAntes.some(l => chaveRegistro(l) === chaveRegistro(r)));
+  if (alterouLocal) backupLocalAntesSync("antes de juntar local + servidor");
+  let enviados = 0, falhaEnvio = null;
+  if (m.soOutra.length) {
+    try { await supabaseUpsertRegistros(m.soOutra); enviados = m.soOutra.length; }
+    catch(e) { falhaEnvio = e; }
+  }
+  registros = m.uniao;
+  saveRegistros();
+  syncServerCount = servidor.length + enviados;
+  syncPendentesLocais = m.soOutra.length - enviados;
+  syncUltimosConflitos = m.conflitos.length;
+  atualizarAvisoSyncLocal();
+  return { total: m.uniao.length, servidor: servidor.length, enviados, conflitos: m.conflitos.length,
+           duplicadasRemovidas: m.duplicadasRemovidas, falhaEnvio };
+}
+function resumoJuncao(r) {
+  let s = r.total + " registros (servidor tinha " + r.servidor + ")";
+  if (r.enviados) s += " · " + r.enviados + " registro(s) só deste aparelho enviado(s) ao servidor";
+  if (r.duplicadasRemovidas) s += " · " + r.duplicadasRemovidas + " OM(s) repetida(s) removida(s), mantido um registro por OM";
+  if (r.conflitos) s += " · " + r.conflitos + " OM(s) diferente(s): valeu o servidor, versão local no backup automático";
+  if (r.falhaEnvio) s += " · FALHA ao enviar os registros só locais (" + r.falhaEnvio.message + ") — eles continuam salvos neste aparelho";
+  return s;
+}
+
 
 
 // ===================== ITENS DA OM (adição isolada) =====================
@@ -1593,6 +1758,7 @@ function atualizarUiSync() {
   document.getElementById("syncConnected").style.display = conectado ? "block" : "none";
   if (conectado) document.getElementById("fSyncCodeDisplay").value = syncId;
   if (!conectado) definirStatusSync("", "");
+  atualizarAvisoSyncLocal();
 }
 
 function mostrarSyncMsg(texto, tipo) {
@@ -1603,42 +1769,36 @@ function mostrarSyncMsg(texto, tipo) {
 
 async function syncCriar() {
   if (!syncConfigurado()) { mostrarSyncMsg("Supabase não configurado.", "err"); return; }
-  syncBusy = true; mostrarSyncMsg("Conectando ao Supabase...");
+  syncBusy = true; mostrarSyncMsg("Conectando ao Supabase e juntando os dados...");
   try {
+    const r = await sincronizarMesclando();
     const novoId = syncCodigoProjeto();
-    const nuvem = await supabaseBuscarTodos();
     syncId = novoId; safeSetItem(SYNC_ID_KEY, novoId);
-    if (nuvem.length) {
-      registros = nuvem; saveRegistros(); refresh(); inicializarDropdowns();
-    } else if (Array.isArray(registros) && registros.length) {
-      await supabaseUpsertRegistros(registros);
-    }
-    atualizarUiSync();
-    mostrarSyncMsg("Sincronização Supabase ativada! Código: " + novoId, "ok");
-    definirStatusSync("ok", "🟢 Conectado ao Supabase · " + registros.length + " registros");
+    refresh(); inicializarDropdowns(); atualizarUiSync();
+    mostrarSyncMsg("Sincronização Supabase ativada! Código: " + novoId + " · " + resumoJuncao(r), r.falhaEnvio ? "err" : "ok");
+    definirStatusSync(r.falhaEnvio ? "err" : "ok", (r.falhaEnvio ? "🔴 " : "🟢 Conectado ao Supabase · ") + resumoJuncao(r));
     iniciarPollingSync();
   } catch(e) {
-    mostrarSyncMsg("Não foi possível conectar ao Supabase (" + e.message + ").", "err");
+    mostrarSyncMsg("Não foi possível conectar ao Supabase (" + e.message + "). Nada foi alterado neste aparelho.", "err");
     definirStatusSync("err", "🔴 Falha ao acessar o Supabase");
   } finally { syncBusy = false; }
 }
 
-async function syncConectar(codigo) {
-  codigo = (codigo||"").trim().toUpperCase();
+async function syncConectar(código) {
+  código = (código||"").trim().toUpperCase();
   const codigoProjeto = syncCodigoProjeto();
-  if (!codigo) { mostrarSyncMsg("Cole o código de sincronização.", "err"); return; }
-  if (codigo !== codigoProjeto) { mostrarSyncMsg("Código não corresponde a este projeto Supabase.", "err"); return; }
-  syncBusy = true; mostrarSyncMsg("Conectando ao Supabase...");
+  if (!código) { mostrarSyncMsg("Cole o código de sincronização.", "err"); return; }
+  if (código !== codigoProjeto) { mostrarSyncMsg("Código não corresponde a este projeto Supabase.", "err"); return; }
+  syncBusy = true; mostrarSyncMsg("Conectando ao Supabase e juntando os dados...");
   try {
-    const dados = await supabaseBuscarTodos();
-    registros = dados; saveRegistros();
+    const r = await sincronizarMesclando();
     syncId = codigoProjeto; safeSetItem(SYNC_ID_KEY, codigoProjeto);
     refresh(); inicializarDropdowns(); atualizarUiSync();
-    mostrarSyncMsg("Conectado ao Supabase! Dados compartilhados carregados.", "ok");
-    definirStatusSync("ok", "🟢 Sincronizado agora · " + registros.length + " registros");
+    mostrarSyncMsg("Conectado ao Supabase! Dados juntados sem apagar nada: " + resumoJuncao(r), r.falhaEnvio ? "err" : "ok");
+    definirStatusSync(r.falhaEnvio ? "err" : "ok", (r.falhaEnvio ? "🔴 " : "🟢 Sincronizado agora · ") + resumoJuncao(r));
     iniciarPollingSync();
   } catch(e) {
-    mostrarSyncMsg("Não foi possível conectar (" + e.message + ").", "err");
+    mostrarSyncMsg("Não foi possível conectar (" + e.message + "). Nada foi alterado neste aparelho.", "err");
   } finally { syncBusy = false; }
 }
 
@@ -1651,8 +1811,9 @@ function syncDesconectar() {
 async function syncEnviar() {
   if (!syncId || !syncConfigurado()) return;
   try {
-    await supabaseUpsertRegistros(registros);
-    definirStatusSync("ok", "🟢 Enviado ao Supabase às "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}));
+    const r = await sincronizarMesclando();
+    if (!modalAbertoAlgum()) renderTabela();
+    definirStatusSync(r.falhaEnvio ? "err" : "ok", (r.falhaEnvio ? "🔴 " : "🟢 Enviado ao Supabase às " + new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}) + " · ") + resumoJuncao(r));
   } catch(e) {
     definirStatusSync("err", "🔴 Falha ao enviar ao Supabase (" + e.message + ")");
   }
@@ -1660,27 +1821,26 @@ async function syncEnviar() {
 
 async function syncReceber(mostrarStatus) {
   if (!syncId || !syncConfigurado()) return;
-  if (mostrarStatus) definirStatusSync("busy", "⏳ Sincronizando com Supabase...");
+  if (mostrarStatus) definirStatusSync("busy", "⏳ Sincronizando com Supabase (juntando, sem apagar)...");
   try {
-    const dados = await supabaseBuscarTodos();
-    registros = dados; saveRegistros();
+    const r = await sincronizarMesclando();
     if (!modalAbertoAlgum()) { renderTabela(); }
     atualizarDatalistEquipamento();
-    definirStatusSync("ok", "🟢 Supabase sincronizado às "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"})+" · "+dados.length+" registros");
+    definirStatusSync(r.falhaEnvio ? "err" : "ok", (r.falhaEnvio ? "🔴 " : "🟢 Supabase sincronizado às " + new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}) + " · ") + resumoJuncao(r));
   } catch(e) {
     definirStatusSync("err", "🔴 Falha ao sincronizar com Supabase (" + e.message + ")");
   }
 }
 
 async function syncAgora() {
-  if (!syncId || syncBusy) return;
-  syncBusy = true; mostrarSyncMsg("Sincronizando com Supabase...");
+  if (syncBusy) return;
+  if (!syncId) { document.getElementById("syncOverlay").style.display = "flex"; return; }
+  syncBusy = true; mostrarSyncMsg("Sincronizando com Supabase (juntando, sem apagar)...");
   try {
-    const dados = await supabaseBuscarTodos();
-    registros = dados; saveRegistros();
+    const r = await sincronizarMesclando();
     refresh(); atualizarDatalistEquipamento();
-    mostrarSyncMsg("Dados do Supabase carregados: " + dados.length + " registros.", "ok");
-    definirStatusSync("ok", "🟢 Sincronizado às "+new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}));
+    mostrarSyncMsg("Dados juntados sem apagar nada: " + resumoJuncao(r), r.falhaEnvio ? "err" : "ok");
+    definirStatusSync(r.falhaEnvio ? "err" : "ok", (r.falhaEnvio ? "🔴 " : "🟢 Sincronizado às " + new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}) + " · ") + resumoJuncao(r));
   } catch(e) {
     mostrarSyncMsg("Falha ao sincronizar com Supabase: " + e.message, "err");
     definirStatusSync("err", "🔴 Falha ao sincronizar com Supabase");
@@ -1731,12 +1891,16 @@ function importarDadosManual() {
   try {
     const dados = JSON.parse(semPrefixo);
     if (!Array.isArray(dados)) throw new Error("formato inesperado");
-    if (!confirm(`Importar ${dados.length} registro(s)? Isso vai substituir os ${registros.length} registro(s) atuais deste dispositivo.`)) return;
-    registros = dados; saveRegistros();
+    if (!confirm(`Importar ${dados.length} registro(s) JUNTANDO com os ${registros.length} atuais deste dispositivo? Nada será apagado: OM repetida mantém um registro só (o deste aparelho) e um backup automático será guardado antes.`)) return;
+    backupLocalAntesSync("antes de importar dados de outro dispositivo");
+    const m = mesclarListas(registros, dados);
+    registros = m.uniao; saveRegistros();
     refresh(); inicializarDropdowns();
     document.getElementById("fManualImport").value = "";
-    mostrarManualMsg("Dados importados com sucesso!", "ok");
-    if (syncId) syncPropagar();
+    mostrarManualMsg("Dados juntados sem apagar nada: " + m.uniao.length + " registros (" + m.soOutra.length + " novo(s) do outro dispositivo" +
+      (m.duplicadasRemovidas ? ", " + m.duplicadasRemovidas + " OM(s) repetida(s) mantendo um registro" : "") +
+      (m.conflitos.length ? ", " + m.conflitos.length + " OM(s) diferente(s) mantendo a versão deste aparelho" : "") + ").", "ok");
+    if (syncId) syncPropagar(); else atualizarAvisoSyncLocal();
   } catch(e) {
     mostrarManualMsg("Não foi possível ler os dados colados. Confira se copiou o texto completo.", "err");
   }
@@ -1838,7 +2002,7 @@ function renderTabela() {
   atualizarDashboard(lista);
 }
 
-function refresh() { saveRegistros(); atualizarDatalistEquipamento(); renderTabela(); }
+function refresh() { saveRegistros(); atualizarDatalistEquipamento(); renderTabela(); if (typeof atualizarAvisoSyncLocal === "function") atualizarAvisoSyncLocal(); }
 
 // ===================== SENHA DE EDIÇÃO =====================
 let editUnlocked = false; // fica true após digitar a senha corretamente nesta sessão
@@ -3807,6 +3971,10 @@ document.addEventListener("DOMContentLoaded",()=>{
   atualizarEstadoKpisInterativos();
   atualizarUiSync();
   if (syncId) { syncReceber(true).then(()=>{ atualizarDatalistEquipamento(); }); iniciarPollingSync(); }
+  else conferirContagemServidor();
+  document.getElementById("btnSyncAlertNow").addEventListener("click",syncAgora);
+  document.getElementById("btnSyncAlertBackup").addEventListener("click",exportarBackupLocal);
+  document.getElementById("btnExportBackup").addEventListener("click",exportarBackupLocal);
 
   document.getElementById("btnSync").addEventListener("click",()=>{ mostrarSyncMsg(""); document.getElementById("fSyncCodeInput").value=""; document.getElementById("syncOverlay").style.display="flex"; });
   document.getElementById("btnCloseSync").addEventListener("click",()=>{document.getElementById("syncOverlay").style.display="none";});
