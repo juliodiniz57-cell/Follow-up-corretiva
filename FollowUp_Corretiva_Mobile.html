@@ -205,6 +205,10 @@ tr.row-semdata { background: #fafbfc; }
 .sync-local-alert button { border:1px solid #0f6c4a; background:#0f6c4a; color:#fff; border-radius:7px; padding:6px 11px; cursor:pointer; font-weight:700; font-size:12.5px; }
 .sync-local-alert button.secundario { background:#fff; color:#0f6c4a; }
 .sync-local-alert button:hover { filter:brightness(1.08); }
+.sync-status-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 14px; padding:8px 14px; background:#eef7f1; border:1px solid #bcdcc8; border-radius:9px; color:#14532d; font-size:13px; }
+.sync-status-bar.offline { background:#fff7e6; border-color:#f0c36d; color:#6b4a00; }
+.sync-status-bar .sync-status-actions { margin-left:auto; display:flex; gap:8px; flex-wrap:wrap; }
+.sync-status-bar button { border:1px solid #0f6c4a; background:#fff; color:#0f6c4a; border-radius:7px; padding:5px 10px; cursor:pointer; font-weight:700; font-size:12.5px; }
 .sync-status.ok { color: #1e7d38; }
 .sync-status.err { color: #b02a2a; }
 .sync-status.busy { color: #a35a00; }
@@ -783,6 +787,13 @@ body.portal-mode #portalHome { display:block; }
 </header>
 
 <main class="container" id="appMain">
+  <div id="syncStatusBar" class="sync-status-bar" role="status">
+    <span id="syncStatusBarText">⏳ Conectando ao servidor da equipe…</span>
+    <span class="sync-status-actions">
+      <button type="button" id="btnSyncBarNow">Atualizar agora</button>
+      <button type="button" id="btnLixeira">🗑 Lixeira</button>
+    </span>
+  </div>
   <div id="syncLocalAlert" class="sync-local-alert" role="alert">
     <span id="syncLocalAlertText"></span>
     <span class="sync-alert-actions">
@@ -976,7 +987,7 @@ body.portal-mode #portalHome { display:block; }
       <button id="btnCloseSync" class="btn-close">&times;</button>
     </div>
     <div class="modal-body">
-      <p style="margin-top:0;color:var(--color-text-muted);font-size:13px;">Sincronização conectada ao Supabase da equipe. Use o código deste projeto para conectar outro dispositivo ao mesmo conjunto de registros. A atualização automática roda a cada 30 segundos; use "Sincronizar agora" quando precisar atualizar imediatamente.</p>
+      <p style="margin-top:0;color:var(--color-text-muted);font-size:13px;">Site oficial da equipe: ao abrir, este aparelho conecta sozinho ao Supabase, baixa todos os registros e junta com a cópia local sem apagar nada (registro só deste aparelho sobe para o servidor). A atualização automática roda a cada 15 segundos; não precisa de código nem de sincronizar na mão.</p>
 
       <div id="syncNotConnected">
         <div class="form-field" style="margin-bottom:12px;">
@@ -1421,10 +1432,17 @@ function registroToRow(r) {
 }
 
 async function supabaseBuscarTodos() {
-  const rows = await supabaseRequest(SUPABASE_TABLE + "?select=*&order=ordem.asc");
-  if (!Array.isArray(rows)) throw new Error("resposta inválida do Supabase");
-  registrarSchema(rows);
-  return rows.map(rowToRegistro);
+  // Paginado de 1000 em 1000: sem isso o servidor corta a lista em 1000
+  // registros e o resto "sumiria" da tela quando a tabela crescer.
+  const todas = [];
+  for (let offset = 0; ; offset += 1000) {
+    const rows = await supabaseRequest(SUPABASE_TABLE + "?select=*&order=ordem.asc&limit=1000&offset=" + offset);
+    if (!Array.isArray(rows)) throw new Error("resposta inválida do Supabase");
+    registrarSchema(rows);
+    todas.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return todas.map(rowToRegistro);
 }
 
 async function supabaseUpsertRegistros(lista) {
@@ -1494,6 +1512,52 @@ let syncBusy = false;
 //   não ser perdido nem duplicado.
 const BACKUP_INDEX_KEY = "followup_corretiva_backups_index";
 const BACKUP_PREFIX = "followup_corretiva_backup_";
+let syncUltimaAtualizacao = null; // Date da ultima sincronizacao com sucesso
+let syncOffline = false;          // ultima tentativa falhou (sem rede/servidor)
+const SYNC_DESLIGADO_KEY = "followup_corretiva_sync_desligado";
+const LIXEIRA_KEY = "followup_corretiva_lixeira_v1";
+const EXCLUIDOS_TABLE = "follow_up_corretiva_excluidos"; // opcional (SQL preparado)
+function horaCurta(d) { return d ? d.toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}) : ""; }
+function atualizarBarraStatusSync() {
+  const bar = document.getElementById("syncStatusBar");
+  const txt = document.getElementById("syncStatusBarText");
+  if (!bar || !txt) return;
+  const total = Array.isArray(registros) ? registros.length : 0;
+  bar.classList.toggle("offline", !!syncOffline || !syncId);
+  if (!syncId) txt.textContent = "🟠 Sincronização desligada neste aparelho · " + total + " registro(s) locais";
+  else if (syncOffline) txt.textContent = "🟠 Sem conexão com o servidor — mostrando os dados deste aparelho (" + total + " registro(s)" +
+    (syncUltimaAtualizacao ? ", atualizado às " + horaCurta(syncUltimaAtualizacao) : "") + "). Assim que a internet voltar, atualiza sozinho.";
+  else if (syncUltimaAtualizacao) txt.textContent = "🟢 Atualizado às " + horaCurta(syncUltimaAtualizacao) + " · " + total +
+    " registro(s) · atualização automática a cada 15 segundos" +
+    (syncPendentesLocais > 0 ? " · " + syncPendentesLocais + " aguardando envio" : "");
+  else txt.textContent = "⏳ Conectando ao servidor da equipe…";
+  const btnLix = document.getElementById("btnLixeira");
+  if (btnLix) { const n = lixeiraLer().length; btnLix.textContent = "🗑 Lixeira" + (n ? " (" + n + ")" : ""); }
+}
+function lixeiraLer() {
+  try { const v = JSON.parse(safeGetItem(LIXEIRA_KEY) || "[]"); return Array.isArray(v) ? v : []; } catch(e) { return []; }
+}
+function lixeiraGuardar(registro) {
+  if (!registro) return;
+  const lista = lixeiraLer();
+  lista.unshift({ excluidoEm: new Date().toISOString(), registro });
+  safeSetItem(LIXEIRA_KEY, JSON.stringify(lista.slice(0, 50)));
+}
+async function buscarExcluidosServidor() {
+  // Tabela opcional de excluidos: se ainda nao existir no Supabase, retorna
+  // vazio e o comportamento atual continua (nada quebra).
+  try {
+    const rows = await supabaseRequest(EXCLUIDOS_TABLE + "?select=ordem");
+    return new Set((rows || []).map(r => String(r.ordem || "").trim().toLowerCase()).filter(Boolean));
+  } catch(e) { return new Set(); }
+}
+async function registrarExcluidoServidor(registro) {
+  try {
+    await supabaseRequest(EXCLUIDOS_TABLE, { method: "POST",
+      headers: supabaseHeaders({"Prefer":"resolution=merge-duplicates,return=minimal"}),
+      body: JSON.stringify([{ ordem: String(registro.ordem || ""), registro_id: String(registro.id || "") }]) });
+  } catch(e) { /* tabela opcional ainda nao criada: lixeira local ja guardou */ }
+}
 let syncServerCount = null;      // contagem oficial conhecida do servidor
 let syncPendentesLocais = 0;     // registros só locais ainda não enviados
 let syncUltimosConflitos = 0;    // conflitos da última junção (versão local no backup)
@@ -1581,8 +1645,8 @@ function atualizarAvisoSyncLocal() {
   const servidor = syncServerCount == null ? "ainda não conferido" : (syncServerCount + " registro(s) no servidor");
   let html = "";
   if (!syncId) {
-    html = "<strong>⚠️ Este aparelho não está sincronizado.</strong> " + local + " registro(s) neste aparelho · " + servidor +
-      ". O que for criado aqui não aparece para a equipe até sincronizar. Ao sincronizar, os dados são <strong>juntados</strong> (nada é apagado) e um backup automático é guardado antes.";
+    html = "<strong>⚠️ Sincronização desligada neste aparelho.</strong> " + local + " registro(s) neste aparelho · " + servidor +
+      ". O que for criado aqui não aparece para a equipe até religar (botão Sincronizar). Ao religar, os dados são <strong>juntados</strong> (nada é apagado) e um backup automático é guardado antes.";
   } else if (syncPendentesLocais > 0) {
     html = "<strong>⚠️ " + syncPendentesLocais + " registro(s) só neste aparelho</strong> ainda não subiram para o servidor (" + servidor +
       " · " + local + " neste aparelho). Toque em Sincronizar agora para enviar sem apagar nada.";
@@ -1600,8 +1664,10 @@ async function conferirContagemServidor() {
 // guarda backup antes de alterar a copia local e envia os registros só locais.
 async function sincronizarMesclando() {
   const servidor = await supabaseBuscarTodos();
-  const localAntes = Array.isArray(registros) ? registros : [];
-  const m = mesclarListas(servidor, localAntes);
+  const excluidos = await buscarExcluidosServidor();
+  const localAntes = (Array.isArray(registros) ? registros : [])
+    .filter(r => !excluidos.has(chaveOm(r)));
+  const m = mesclarListas(servidor.filter(r => !excluidos.has(chaveOm(r))), localAntes);
   const alterouLocal = m.uniao.length !== localAntes.length || m.conflitos.length > 0 || m.duplicadasRemovidas > 0 ||
     m.uniao.some(r => !localAntes.some(l => chaveRegistro(l) === chaveRegistro(r)));
   if (alterouLocal) backupLocalAntesSync("antes de juntar local + servidor");
@@ -1612,6 +1678,8 @@ async function sincronizarMesclando() {
   }
   registros = m.uniao;
   saveRegistros();
+  syncUltimaAtualizacao = new Date(); syncOffline = false;
+  atualizarBarraStatusSync();
   syncServerCount = servidor.length + enviados;
   syncPendentesLocais = m.soOutra.length - enviados;
   syncUltimosConflitos = m.conflitos.length;
@@ -1772,7 +1840,7 @@ async function syncCriar() {
   try {
     const r = await sincronizarMesclando();
     const novoId = syncCodigoProjeto();
-    syncId = novoId; safeSetItem(SYNC_ID_KEY, novoId);
+    syncId = novoId; safeSetItem(SYNC_ID_KEY, novoId); safeRemoveItem(SYNC_DESLIGADO_KEY); atualizarBarraStatusSync();
     refresh(); inicializarDropdowns(); atualizarUiSync();
     mostrarSyncMsg("Sincronização Supabase ativada! Código: " + novoId + " · " + resumoJuncao(r), r.falhaEnvio ? "err" : "ok");
     definirStatusSync(r.falhaEnvio ? "err" : "ok", (r.falhaEnvio ? "🔴 " : "🟢 Conectado ao Supabase · ") + resumoJuncao(r));
@@ -1791,7 +1859,7 @@ async function syncConectar(código) {
   syncBusy = true; mostrarSyncMsg("Conectando ao Supabase e juntando os dados...");
   try {
     const r = await sincronizarMesclando();
-    syncId = codigoProjeto; safeSetItem(SYNC_ID_KEY, codigoProjeto);
+    syncId = codigoProjeto; safeSetItem(SYNC_ID_KEY, codigoProjeto); safeRemoveItem(SYNC_DESLIGADO_KEY); atualizarBarraStatusSync();
     refresh(); inicializarDropdowns(); atualizarUiSync();
     mostrarSyncMsg("Conectado ao Supabase! Dados juntados sem apagar nada: " + resumoJuncao(r), r.falhaEnvio ? "err" : "ok");
     definirStatusSync(r.falhaEnvio ? "err" : "ok", (r.falhaEnvio ? "🔴 " : "🟢 Sincronizado agora · ") + resumoJuncao(r));
@@ -1802,7 +1870,8 @@ async function syncConectar(código) {
 }
 
 function syncDesconectar() {
-  syncId = null; safeSetItem(SYNC_ID_KEY, "");
+  syncId = null; safeSetItem(SYNC_ID_KEY, ""); safeSetItem(SYNC_DESLIGADO_KEY, "1");
+  atualizarBarraStatusSync();
   atualizarUiSync(); mostrarSyncMsg("Desconectado. Este dispositivo voltou a usar os dados locais.", "ok");
   pararPollingSync();
 }
@@ -1827,6 +1896,7 @@ async function syncReceber(mostrarStatus) {
     atualizarDatalistEquipamento();
     definirStatusSync(r.falhaEnvio ? "err" : "ok", (r.falhaEnvio ? "🔴 " : "🟢 Supabase sincronizado às " + new Date().toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}) + " · ") + resumoJuncao(r));
   } catch(e) {
+    syncOffline = true; atualizarBarraStatusSync();
     definirStatusSync("err", "🔴 Falha ao sincronizar com Supabase (" + e.message + ")");
   }
 }
@@ -1849,7 +1919,7 @@ async function syncAgora() {
 function iniciarPollingSync() {
   pararPollingSync();
   if (!syncId) return;
-  syncPollTimer = setInterval(()=>{ if(!modalAbertoAlgum()) syncReceber(false); }, 30*1000);
+  syncPollTimer = setInterval(()=>{ if(!modalAbertoAlgum() && document.visibilityState !== "hidden") syncReceber(false); }, 15*1000);
 }
 function pararPollingSync() { if (syncPollTimer) { clearInterval(syncPollTimer); syncPollTimer = null; } }
 
@@ -2136,8 +2206,17 @@ async function salvarFormulario(e) {
 
     refresh(); inicializarDropdowns(); fecharModal();
   } catch(err) {
-    definirStatusSync("err", "🔴 Não foi possível salvar no Supabase (" + err.message + ")");
-    alert("A alteração NÃO foi salva no Supabase.\n\n" + err.message + "\n\nO registro foi mantido com o valor anterior para evitar perda ou falsa confirmação.");
+    // Sem rede/servidor: a edicao fica salva NESTE aparelho (nunca descartada)
+    // e sobe na proxima sincronizacao; a barra de status mostra o pendente.
+    const existente2 = !!editingId;
+    const anterior2 = existente2 ? registros.find(x=>x.id===editingId) : null;
+    const candidato2 = existente2 ? {...anterior2,...dados} : {id:uid(),...dados};
+    if (existente2) { const i=registros.findIndex(x=>x.id===editingId); if(i!==-1) registros[i]=candidato2; }
+    else registros.unshift(candidato2);
+    syncOffline = true; syncPendentesLocais = Math.max(1, syncPendentesLocais);
+    refresh(); inicializarDropdowns(); fecharModal(); atualizarBarraStatusSync(); atualizarAvisoSyncLocal();
+    definirStatusSync("err", "🟠 Sem conexão: alteração salva neste aparelho, sobe quando a internet voltar");
+    alert("Sem conexão com o servidor (" + err.message + ").\n\nA alteração ficou salva NESTE aparelho e será enviada automaticamente quando a internet voltar. Não feche sem conferir a barra de status no topo.");
   } finally {
     if (btnSalvar) { btnSalvar.disabled = false; btnSalvar.textContent = textoOriginal; }
     if (syncId) iniciarPollingSync();
@@ -2153,11 +2232,15 @@ function fecharConfirmExclusao() { document.getElementById("confirmOverlay").sty
 function confirmarExclusao() {
   if(deleteId){
     const idExcluido=deleteId;
+    const excluido=registros.find(x=>x.id===deleteId);
+    backupLocalAntesSync("antes de excluir registro");
+    lixeiraGuardar(excluido);
     registros=registros.filter(x=>x.id!==deleteId);
+    atualizarBarraStatusSync();
     omItensExcluirDaOm(idExcluido);
     refresh();
   setTimeout(ajustarCardCustoPlanejado, 80);
-    if(syncId) supabaseExcluirId(idExcluido).then(()=>definirStatusSync("ok","🟢 Exclusão sincronizada com Supabase")).catch(e=>definirStatusSync("err","🔴 Falha ao excluir no Supabase ("+e.message+")"));
+    if(syncId) registrarExcluidoServidor(excluido).then(()=>supabaseExcluirId(idExcluido)).then(()=>definirStatusSync("ok","🟢 Exclusão sincronizada com Supabase")).catch(e=>definirStatusSync("err","🔴 Falha ao excluir no Supabase ("+e.message+")"));
   }
   fecharConfirmExclusao();
 }
@@ -3965,8 +4048,34 @@ document.addEventListener("DOMContentLoaded",()=>{
   refresh();
   atualizarEstadoKpisInterativos();
   atualizarUiSync();
+  // Site oficial: conecta sozinho ao abrir (quem entra pelo QR code ja ve
+  // tudo, sem codigo e sem sincronizar na mao), salvo se alguem desligou
+  // a sincronizacao neste aparelho de proposito.
+  if (!syncId && syncConfigurado() && safeGetItem(SYNC_DESLIGADO_KEY) !== "1") {
+    syncId = syncCodigoProjeto(); safeSetItem(SYNC_ID_KEY, syncId); atualizarUiSync();
+  }
+  atualizarBarraStatusSync();
   if (syncId) { syncReceber(true).then(()=>{ atualizarDatalistEquipamento(); }); iniciarPollingSync(); }
   else conferirContagemServidor();
+  window.addEventListener("online", ()=>{ if (syncId) syncReceber(false); });
+  document.getElementById("btnSyncBarNow").addEventListener("click", ()=>{ if (syncId) syncReceber(true); else syncAgora(); });
+  document.getElementById("btnLixeira").addEventListener("click", ()=>{
+    const lista = lixeiraLer();
+    if (!lista.length) { alert("Lixeira vazia: nenhum registro excluído neste aparelho."); return; }
+    const texto = lista.slice(0, 20).map((x,i)=> (i+1) + ". OM " + (x.registro.ordem||"?") + " — " +
+      (x.registro.textoBreve||x.registro.equipamento||"") + " (excluído em " +
+      new Date(x.excluidoEm).toLocaleString("pt-BR") + ")").join("\n");
+    const escolha = prompt("Registros excluídos neste aparelho (últimos " + Math.min(20, lista.length) + "):\n\n" + texto +
+      "\n\nDigite o número para RESTAURAR, ou cancele:");
+    const idx = parseInt(escolha, 10) - 1;
+    if (isNaN(idx) || !lista[idx]) return;
+    const item = lista.splice(idx, 1)[0];
+    safeSetItem(LIXEIRA_KEY, JSON.stringify(lista));
+    if (!registros.some(r => chaveRegistro(r) === chaveRegistro(item.registro))) registros.unshift(item.registro);
+    refresh(); atualizarBarraStatusSync();
+    if (syncId) syncEnviar();
+    alert("OM " + (item.registro.ordem||"") + " restaurada" + (syncId ? " e enviada ao servidor." : " neste aparelho."));
+  });
   document.getElementById("btnSyncAlertNow").addEventListener("click",syncAgora);
   document.getElementById("btnSyncAlertBackup").addEventListener("click",exportarBackupLocal);
   document.getElementById("btnExportBackup").addEventListener("click",exportarBackupLocal);
