@@ -371,6 +371,8 @@ tr.row-semdata { background: #fafbfc; }
 .iw38-overlay{position:fixed;inset:0;z-index:345;display:none;background:#eef3f0;color:#173b2b;overflow:auto;}
 .iw38-shell{width:100%;min-height:100%;}
 .iw38-top{position:sticky;top:0;z-index:8;display:flex;align-items:center;gap:14px;padding:14px 22px;background:#075a34;color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.12);}
+.taboca-logo-padrao{height:32px;width:auto;max-width:none;box-sizing:border-box;background:#fff;padding:4px 8px;border-radius:6px;object-fit:contain;flex:0 0 auto;}
+.empfat-brand{display:flex;align-items:center;gap:14px;min-width:0;}
 .iw38-back{border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);color:#fff;border-radius:7px;padding:9px 12px;font-weight:700;cursor:pointer;}
 .iw38-title{min-width:0;}.iw38-title h2{margin:0;font-size:20px}.iw38-title p{margin:3px 0 0;font-size:11px;color:rgba(255,255,255,.76)}
 .iw38-top-spacer{flex:1}.iw38-last{font-size:11px;color:rgba(255,255,255,.82);text-align:right;max-width:300px;}
@@ -630,9 +632,7 @@ body.portal-mode #portalHome { display:block; }
         <button type="button" class="portal-tile span2" data-portal-action="custos">
           <span class="portal-tile-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7" ry="3"/><path d="M5 5.5v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/><path d="M5 10.5v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/></svg></span><span class="portal-tile-copy"><span class="portal-tile-title">Custos</span><span class="portal-tile-sub">GR55, ME2K, ME5A, KOB1 e IW38</span><span class="portal-tag">Em desenvolvimento</span></span><span class="portal-tile-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span>
         </button>
-        <button type="button" class="portal-tile span2" data-portal-action="dashboard">
-          <span class="portal-tile-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11h4v9M10 20V6h4v14M16 20V9h4v11"/></svg></span><span class="portal-tile-copy"><span class="portal-tile-title">Dashboard executivo</span><span class="portal-tile-sub">Indicadores consolidados da operação</span></span><span class="portal-tile-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span>
-        </button>
+        <!-- Dashboard executivo removido da tela a pedido do Julio (14/12/2026); codigo mantido para reativar. -->
         <button type="button" class="portal-tile span6 compact" data-portal-action="gerencial">
           <span class="portal-tile-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 14l3-3 3 2 4-5"/><path d="M9 21h6"/></svg></span><span class="portal-tile-copy"><span class="portal-tile-title">Painel Gerencial — Follow Up de Materiais</span><span class="portal-tile-sub">Acompanhamento consolidado das ordens e materiais</span></span><span class="portal-tile-arrow"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></span>
         </button>
@@ -673,6 +673,7 @@ body.portal-mode #portalHome { display:block; }
 <div id="iw38Overlay" class="iw38-overlay" aria-label="Carteira de equipamentos IW38">
   <div class="iw38-shell">
     <div class="iw38-top">
+      <img id="iw38Logo" class="taboca-logo-padrao" alt="Mineração Taboca">
       <button type="button" class="iw38-back" id="iw38Back">← Portal PCM</button>
       <div class="iw38-title"><h2>Carteira de Equipamentos — IW38</h2><p>Movimentação de ordens de manutenção e acompanhamento da frota</p></div>
       <div class="iw38-top-spacer"></div>
@@ -777,7 +778,7 @@ body.portal-mode #portalHome { display:block; }
     <button id="btnSync" class="btn btn-secondary">🔗 Sincronizar</button>
     <button id="btnExport" class="btn btn-secondary">Exportar Excel</button>
     <button id="btnPainelGerencial" class="btn btn-secondary">📊 Painel Gerencial</button>
-    <button id="btnDashboard" class="btn btn-dashboard">▦ Dashboard</button>
+    <!-- btnDashboard removido da tela a pedido do Julio (14/12/2026); codigo mantido. -->
     <button id="btnCustos" class="btn btn-custos">💰 Custos</button>
     <button id="btnAdd" class="btn btn-primary">+ Novo Registro</button>
   </div>
@@ -1028,7 +1029,7 @@ body.portal-mode #portalHome { display:block; }
 <div id="empenhadoFatOverlay" class="empfat-overlay" aria-hidden="true">
   <div class="empfat-modal">
     <div class="empfat-top">
-      <div><h2>Empenhado — Autorizações para faturamento</h2><p>Controle separado dos pedidos que foram autorizados para faturar no mês. Não faz parte do painel de Custos.</p></div>
+      <div class="empfat-brand"><img id="empfatLogo" class="taboca-logo-padrao" alt="Mineração Taboca"><div><h2>Empenhado — Autorizações para faturamento</h2><p>Controle separado dos pedidos que foram autorizados para faturar no mês. Não faz parte do painel de Custos.</p></div></div>
       <button type="button" class="btn-close" id="btnEmpenhadoFatFechar">×</button>
     </div>
     <div class="empfat-body">
@@ -2850,7 +2851,7 @@ function gerarPainelGerencial() {
   body{margin:0;font-family:"Segoe UI",Roboto,Arial,sans-serif;background:var(--pg-bg);color:var(--pg-text);font-size:14px;}
   .pg-header{background:var(--pg-primary);color:#fff;padding:22px 32px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;}
   .pg-header-left{display:flex;align-items:center;gap:16px;}
-  .pg-header-left img{height:36px;background:#fff;padding:4px 8px;border-radius:6px;}
+  .pg-header-left img{height:32px;width:auto;max-width:none;box-sizing:border-box;background:#fff;padding:4px 8px;border-radius:6px;object-fit:contain;}
   .pg-header h1{margin:0;font-size:21px;font-weight:700;}
   .pg-header .pg-sub{margin:4px 0 0;font-size:13px;color:#cbd8ea;}
   .pg-header-right{text-align:right;font-size:12.5px;color:#cbd8ea;}
@@ -3933,6 +3934,7 @@ function portalExecutar(acao){
 }
 function portalInit(){
   const logoAtual=document.querySelector('#appTopbar .topbar-title img'); const logoPortal=document.getElementById('portalLogo'); if(logoAtual&&logoPortal)logoPortal.src=logoAtual.src;
+  if(logoAtual){['iw38Logo','empfatLogo'].forEach(id=>{const el=document.getElementById(id); if(el)el.src=logoAtual.src;});}
   document.querySelectorAll('[data-portal-action]').forEach(el=>el.addEventListener('click',()=>portalExecutar(el.dataset.portalAction)));
   document.getElementById('btnPortalHome')?.addEventListener('click',portalIrInicio);
   const hero=document.getElementById('portalHero'); if(hero){hero.addEventListener('mouseenter',portalPararCarousel);hero.addEventListener('mouseleave',portalIniciarCarousel);}
@@ -4095,7 +4097,7 @@ document.getElementById("fSearch").addEventListener("input",renderTabela);
 
   document.getElementById("btnExport").addEventListener("click",exportarExcel);
   document.getElementById("btnPainelGerencial").addEventListener("click",gerarPainelGerencial);
-  document.getElementById("btnDashboard").addEventListener("click",()=>gerarDashboardModerno());
+  document.getElementById("btnDashboard")?.addEventListener("click",()=>gerarDashboardModerno());
   document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(typeof iw38CloseStatusEditor==='function')iw38CloseStatusEditor();omItensFechar();fecharModal();fecharConfirmExclusao();fecharModalSenha();document.getElementById("syncOverlay").style.display="none";}});
   window.addEventListener("resize", ajustarCardCustoPlanejado);
 });
