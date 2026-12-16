@@ -9950,6 +9950,19 @@ function painelGerencialApp(){
     btnImp.focus();
   }
   pgAplicarFormato(pgFormato);
+  window.pgVoltarPortal=function(){
+    try{
+      var op=window.opener;
+      if(op&&!op.closed){
+        try{if(typeof op.portalIrInicio==="function")op.portalIrInicio();}catch(e){}
+        try{op.focus();}catch(e){}
+        window.close();
+        setTimeout(function(){if(window.__PG_PORTAL_URL__)location.href=window.__PG_PORTAL_URL__;},400);
+        return;
+      }
+    }catch(e){}
+    if(window.__PG_PORTAL_URL__)location.href=window.__PG_PORTAL_URL__;
+  };
   window.pgImprimir=function(){pgAbrirEscolha();};
   window.addEventListener("beforeprint",function(){pgAplicarFormato(pgFormato);montarImpressao();});
   render();
@@ -9979,6 +9992,9 @@ function gerarPainelGerencial(janelaExistente) {
 .pg-header img{height:32px;width:105px;object-fit:contain;background:#fff;border-radius:6px;padding:2px}
 .pg-header h1{font-size:19px;margin:0}.pg-sub{margin:2px 0 0;opacity:.85;font-size:13px}
 .pg-header-right{margin-left:auto;text-align:right;font-size:12.5px;opacity:.92}
+.pg-back{border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.08);color:#fff;border-radius:7px;padding:9px 12px;font-weight:700;cursor:pointer;font-family:inherit;font-size:14px;white-space:nowrap}
+.pg-back:hover{background:rgba(255,255,255,.18)}
+.pg-back:focus-visible{outline:3px solid rgba(255,255,255,.45);outline-offset:2px}
 .pg-toolbar{position:sticky;top:0;z-index:30;background:#fff;border-bottom:2px solid #14532d;padding:8px 20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 #pgRtStatus{font-size:13px;font-weight:600;color:#14532d;margin-right:auto}
 .pg-btn{border:1px solid #14532d;background:#fff;color:#14532d;border-radius:8px;padding:8px 14px;font-weight:600;cursor:pointer;min-height:40px}
@@ -10229,6 +10245,7 @@ table.pg-tabela{border-collapse:collapse;width:100%;min-width:980px;font-size:13
 `
     + "</head><body>"
     + `<div class="pg-header">
+  <button type="button" class="pg-back" id="pgVoltarPortal" onclick="pgVoltarPortal()" title="Voltar para o Portal PCM">← Portal PCM</button>
   <img id="pgLogo" alt="Mineração Taboca">
   <div>
     <h1>Painel Gerencial — Follow-up de Manutenção Corretiva</h1>
@@ -10289,6 +10306,7 @@ table.pg-tabela{border-collapse:collapse;width:100%;min-width:980px;font-size:13
 <div id="pgTip" role="tooltip"></div>
 `
     + "<script>window.__PG_DATA__=" + dadosJson + ";"
+    + "window.__PG_PORTAL_URL__=" + JSON.stringify(location.href.split("#")[0]) + ";"
     + "document.getElementById('pgLogo').src=" + JSON.stringify(logoSrc) + ";"
     + "document.getElementById('pgGerado').textContent='Gerado em " + quando + "';"
     + "document.getElementById('pgRtStatus').textContent='🟢 Última atualização: " + quando + "';"
