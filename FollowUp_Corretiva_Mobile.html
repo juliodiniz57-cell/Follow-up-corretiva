@@ -9890,7 +9890,9 @@ function gerarPainelGerencial(janelaExistente) {
   // Tempo real: janela ja aberta e regenerada no lugar (preservando a
   // rolagem); janela nova abre como antes. Quem chama a cada 15s e o
   // gerenciador rt da pagina principal, apos sincronizar a corretiva.
-  if(janelaExistente && !janelaExistente.closed){
+  // ATENCAO: o clique no botao passa o evento como 1o argumento; so trata
+  // como janela se tiver document (senao quebrava com "reading 'open'").
+  if(janelaExistente && janelaExistente.document && !janelaExistente.closed){
     const y = janelaExistente.scrollY || 0;
     janelaExistente.document.open(); janelaExistente.document.write(html); janelaExistente.document.close();
     janelaExistente.__pgAtualizar = () => { if(window.__pgAtualizar) window.__pgAtualizar(); };
@@ -9902,6 +9904,7 @@ function gerarPainelGerencial(janelaExistente) {
   const alvo = window.open(url, "_blank");
   window.__pgJanela = alvo || null;
   if(alvo) setTimeout(()=>{ try{ alvo.__pgAtualizar = () => { if(window.__pgAtualizar) window.__pgAtualizar(); }; }catch(e){} }, 600);
+  else if(typeof portalToast==="function") portalToast("O navegador bloqueou a nova aba do Painel Gerencial. Permita pop-ups para este site e toque de novo.");
   return alvo;
 }
 
@@ -10764,7 +10767,7 @@ document.getElementById("fSearch").addEventListener("input",renderTabela);
   document.getElementById("passwordOverlay").addEventListener("click",e=>{if(e.target.id==="passwordOverlay")fecharModalSenha();});
 
   document.getElementById("btnExport").addEventListener("click",exportarExcel);
-  document.getElementById("btnPainelGerencial").addEventListener("click",gerarPainelGerencial);
+  document.getElementById("btnPainelGerencial").addEventListener("click",()=>gerarPainelGerencial());
   document.getElementById("btnDashboard")?.addEventListener("click",()=>gerarDashboardModerno());
   document.addEventListener("keydown",e=>{if(e.key==="Escape"){if(typeof iw38CloseStatusEditor==='function')iw38CloseStatusEditor();omItensFechar();fecharModal();fecharConfirmExclusao();fecharModalSenha();document.getElementById("syncOverlay").style.display="none";}});
   window.addEventListener("resize", ajustarCardCustoPlanejado);
