@@ -9731,6 +9731,227 @@ function painelGerencialApp(){
     if(el&&quando)el.textContent="🟢 Última atualização: "+quando;
     render();
   };
+  // ---------- PDF A4 paisagem (visão de impressão dedicada) ----------
+  function filtrosTexto(){
+    var partes=[];
+    ["situacao","statusSap","equipamento","responsavel","fornecedor","faixa"].forEach(function(d){
+      if(F[d])partes.push(ROTULO[d]+": "+F[d]);
+    });
+    if(F.mes)partes.push("Mês previsto: "+(F.mes==="(Sem data)"?"Sem data":mesRotulo(F.mes)));
+    if(F.busca)partes.push("Busca: “"+F.busca+"”");
+    if(F.de||F.ate)partes.push("Data prevista: "+(F.de?dataBR(F.de):"…")+" a "+(F.ate?dataBR(F.ate):"…"));
+    return partes;
+  }
+  function ppBarras(lista,dim,limite,modo,ordemFixa){
+    var total=lista.length,itens=agrupar(lista,dim);
+    if(ordemFixa)itens=ordemFixa.map(function(k){return itens.filter(function(i){return i.chave===k;})[0]||{chave:k,qtd:0,custo:0};});
+    if(modo==="custo")itens.sort(function(a,b){return b.custo-a.custo;});
+    if(limite)itens=itens.slice(0,limite);
+    var custoTotal=lista.reduce(function(s,r){return s+(Number(r.custoPlan)||0);},0);
+    var max=Math.max.apply(null,[1].concat(itens.map(function(i){return modo==="custo"?i.custo:i.qtd;})));
+    if(!total||!itens.length)return "<div class='pp-vazio'>Sem dados neste recorte.</div>";
+    return itens.map(function(it){
+      var bruto=modo==="custo"?it.custo:it.qtd;
+      var valor=modo==="custo"?moeda(it.custo):it.qtd;
+      var share=modo==="custo"?pct(it.custo,custoTotal):pct(it.qtd,total);
+      return "<div class='pp-barra'><span class='pp-barra-rotulo'>"+esc(it.chave)+"</span>"
+        +"<span class='pp-trilha'><i style='width:"+Math.max(2,Math.round(bruto/max*100))+"%'></i></span>"
+        +"<strong>"+esc(valor)+"</strong><small>"+share+"%</small></div>";
+    }).join("");
+  }
+  function ppDonut(lista){
+    var total=lista.length,cont={};
+    SIT.forEach(function(s){cont[s]={qtd:0,custo:0};});
+    lista.forEach(function(r){var s=situacao(r);cont[s].qtd++;cont[s].custo+=Number(r.custoPlan)||0;});
+    var R=70,C=2*Math.PI*R,acc=0,partes="";
+    SIT.forEach(function(s){
+      var q=cont[s].qtd;if(!q)return;
+      var frac=total?q/total:0,len=Math.max(0,frac*C-2);
+      partes+="<circle cx='90' cy='90' r='"+R+"' fill='none' stroke='"+SIT_COR[s]+"' stroke-width='30' stroke-dasharray='"+len+" "+(C-len)+"' stroke-dashoffset='"+(-acc*C)+"' transform='rotate(-90 90 90)'/>";
+      acc+=frac;
+    });
+    if(!total)partes="<circle cx='90' cy='90' r='"+R+"' fill='none' stroke='#cfd8dc' stroke-width='30'/>";
+    var legenda=SIT.map(function(s){
+      return "<div><i style='background:"+SIT_COR[s]+"'></i><span>"+esc(s)+"</span><strong>"
+        +cont[s].qtd+"</strong><small>"+pct(cont[s].qtd,total)+"%</small></div>";
+    }).join("");
+    return "<div class='pp-donut'><svg viewBox='0 0 180 180'>"+partes
+      +"<text x='90' y='92' text-anchor='middle' font-size='34' font-weight='800' fill='#1b2a1e'>"+total+"</text>"
+      +"<text x='90' y='112' text-anchor='middle' font-size='13' fill='#607260'>OMs</text></svg>"
+      +"<div class='pp-legenda'>"+legenda+"</div></div>";
+  }
+  function ppMeses(lista){
+    var itens=agrupar(lista,"mes").sort(function(a,b){return a.chave<b.chave?-1:1;});
+    var mostrar=itens.filter(function(i){return i.chave!=="(Sem data)";}).slice(-12)
+      .concat(itens.filter(function(i){return i.chave==="(Sem data)";}));
+    if(!mostrar.length||!lista.length)return "<div class='pp-vazio'>Sem dados neste recorte.</div>";
+    var max=Math.max.apply(null,[1].concat(mostrar.map(function(i){return i.qtd;})));
+    return "<div class='pp-colunas'>"+mostrar.map(function(it){
+      var rotulo=it.chave==="(Sem data)"?"s/data":mesRotulo(it.chave);
+      return "<div class='pp-coluna'><b>"+it.qtd+"</b><div class='pp-coluna-trilha'>"
+        +"<i style='height:"+Math.max(3,Math.round(it.qtd/max*100))+"%'></i></div><span>"+esc(rotulo)+"</span></div>";
+    }).join("")+"</div>";
+  }
+  function montarImpressao(){
+    var lista=filtrados(null),total=lista.length;
+    var cont={};SIT.forEach(function(s){cont[s]=0;});
+    var custo=0;lista.forEach(function(r){cont[situacao(r)]++;custo+=Number(r.custoPlan)||0;});
+    var agora=new Date();
+    var quando=agora.toLocaleDateString("pt-BR")+" às "+agora.toLocaleTimeString("pt-BR");
+    var filtros=filtrosTexto();
+    var recorte=total+" de "+dados.length+" OMs";
+    var recorteTexto=recorte+(filtros.length?" — filtro: "+filtros.join(" · "):" — sem filtros, todas as OMs");
+    var logo=$("pgLogo")?$("pgLogo").src:"";
+    var kpiDefs=[
+      {rotulo:"Total de OMs",valor:total,sub:"de "+dados.length+" no painel",cor:"#14532d"},
+      {rotulo:"Atendidas",valor:cont["Atendida"],sub:pct(cont["Atendida"],total)+"% do recorte",cor:SIT_COR["Atendida"]},
+      {rotulo:"No Prazo",valor:cont["No Prazo"],sub:pct(cont["No Prazo"],total)+"% do recorte",cor:SIT_COR["No Prazo"]},
+      {rotulo:"Próx. Venc.",valor:cont["Prox. Venc."],sub:pct(cont["Prox. Venc."],total)+"% do recorte",cor:SIT_COR["Prox. Venc."]},
+      {rotulo:"Vencidas",valor:cont["VENCIDA"],sub:pct(cont["VENCIDA"],total)+"% do recorte",cor:SIT_COR["VENCIDA"]},
+      {rotulo:"Sem Data",valor:cont["Sem Data"],sub:pct(cont["Sem Data"],total)+"% do recorte",cor:SIT_COR["Sem Data"]},
+      {rotulo:"Custo Planejado",valor:moeda(custo),sub:total?"média "+moeda(custo/total)+" por OM":"—",cor:"#37474f",menor:true},
+      {rotulo:"% Atendimento",valor:pct(cont["Atendida"],total)+"%",sub:cont["Atendida"]+" de "+total+" atendidas",cor:"#00695c"}
+    ];
+    var topStatus=agrupar(lista,"statusSap")[0];
+    var topEquip=agrupar(lista,"equipamento")[0];
+    var topFornecCusto=agrupar(lista,"fornecedor").sort(function(a,b){return b.custo-a.custo;})[0];
+    var vencidas30=lista.filter(function(r){return faixa(r)==="Vencida há +30 dias";}).length;
+    var destaques=[];
+    if(total){
+      destaques.push("<strong>"+cont["VENCIDA"]+" OM(s) vencida(s)</strong> ("+pct(cont["VENCIDA"],total)+" do recorte)"
+        +(vencidas30?", sendo <strong>"+vencidas30+" há mais de 30 dias</strong>":"")+".");
+      destaques.push("<strong>"+cont["Atendida"]+" atendida(s)</strong> — "+pct(cont["Atendida"],total)+"% de atendimento no recorte.");
+      if(topStatus)destaques.push("Status SAP predominante: <strong>"+esc(topStatus.chave)+"</strong> com "+topStatus.qtd+" OM(s) ("+pct(topStatus.qtd,total)+"%).");
+      if(topEquip)destaques.push("Equipamento com mais OMs: <strong>"+esc(topEquip.chave)+"</strong> ("+topEquip.qtd+").");
+      if(topFornecCusto&&topFornecCusto.custo>0)destaques.push("Maior custo planejado por fornecedor: <strong>"+esc(topFornecCusto.chave)+"</strong> ("+moeda(topFornecCusto.custo)+").");
+      destaques.push("Custo planejado do recorte: <strong>"+moeda(custo)+"</strong>.");
+    }else{
+      destaques.push("Nenhuma OM neste recorte.");
+    }
+    var ordenada=lista.slice().sort(function(a,b){
+      var va=valorOrdem(a,ordem.campo),vb=valorOrdem(b,ordem.campo);
+      var c=va<vb?-1:va>vb?1:String(a.ordem).localeCompare(String(b.ordem));
+      return c*ordem.dir;
+    });
+    var linhas=ordenada.map(function(r){
+      var s=situacao(r),d=diasAtraso(r);
+      var dias=r.atendida?"✓":(d===null?"—":(d>0?d+"d atraso":d===0?"vence hoje":"em "+(-d)+"d"));
+      return "<tr><td><strong>"+esc(r.ordem)+"</strong></td><td>"+esc(r.equipamento||"—")+"</td>"
+        +"<td>"+esc(r.textoBreve||"—")+"</td><td>"+esc(r.statusSap||"—")+"</td>"
+        +"<td>"+esc(r.fornecedor||"—")+"</td><td>"+esc(r.criadoPor||"—")+"</td>"
+        +"<td class='num'>"+moeda(r.custoPlan)+"</td>"
+        +"<td>"+dataBR(r.dataPrevista)+"<br><small>"+esc(dias)+"</small></td>"
+        +"<td><span class='pp-badge' style='background:"+SIT_COR[s]+"'>"+esc(s)+"</span></td></tr>";
+    }).join("");
+    if(!ordenada.length)linhas="<tr><td colspan='9'>Nenhuma OM neste recorte.</td></tr>";
+    $("pgPrint").innerHTML=
+      "<table class='pp-folha'><thead><tr><td><div class='pp-topo'>"
+      +(logo?"<img src='"+logo+"' alt='Mineração Taboca'>":"")
+      +"<div><div class='pp-topo-titulo'>Painel Gerencial — Follow-up de Manutenção Corretiva</div>"
+      +"<div class='pp-topo-sub'>Passagem de turno · Aprovisionamento · Oficina de Frota · Mineração Taboca</div></div>"
+      +"<div class='pp-topo-data'>Gerado em "+quando+"<br>"+esc(recorte)+"</div></div></td></tr></thead>"
+      +"<tfoot><tr><td><div class='pp-rodape'><span>"+esc(recorteTexto)+"</span>"
+      +"<span>Follow-up de Manutenção Corretiva — Mineração Taboca</span></div></td></tr></tfoot>"
+      +"<tbody><tr><td><section class='pp-exec'>"
+      +"<div class='pp-recorte'><strong>Visão executiva</strong><span>"+esc(recorteTexto)+"</span></div>"
+      +(cont["VENCIDA"]>0?"<div class='pp-alerta'>⚠️ <strong>"+cont["VENCIDA"]+" OM(s) vencida(s)</strong> neste recorte"
+        +(vencidas30?" — "+vencidas30+" há mais de 30 dias":"")+".</div>":"")
+      +"<div class='pp-kpis'>"+kpiDefs.map(function(k){
+          return "<div class='pp-kpi' style='--cor:"+k.cor+"'><span class='v"+(k.menor?" menor":"")+"'>"
+            +esc(k.valor)+"</span><span class='l'>"+esc(k.rotulo)+"</span><span class='s'>"+esc(k.sub)+"</span></div>";
+        }).join("")+"</div>"
+      +"<div class='pp-grid'>"
+      +"<div class='pp-panel'><h3>Situação das OMs</h3>"+ppDonut(lista)+"</div>"
+      +"<div class='pp-panel'><h3>Envelhecimento (data prevista)</h3>"+ppBarras(lista,"faixa",0,"qtd",FAIXAS)+"</div>"
+      +"<div class='pp-panel'><h3>Status SAP — quantidade e participação</h3>"+ppBarras(lista,"statusSap",8,"qtd")+"</div>"
+      +"<div class='pp-panel'><h3>TOP 8 equipamentos — quantidade de OMs</h3>"+ppBarras(lista,"equipamento",8,"qtd")+"</div>"
+      +"<div class='pp-panel'><h3>OMs por mês da data prevista</h3>"+ppMeses(lista)+"</div>"
+      +"<div class='pp-panel'><h3>Destaques do recorte</h3><ul class='pp-destaques'>"
+      +destaques.map(function(d){return "<li>"+d+"</li>";}).join("")+"</ul></div>"
+      +"</div></section>"
+      +"<section class='pp-detalhe'>"
+      +"<p class='pp-tabela-titulo'>Detalhamento das OMs</p>"
+      +"<p class='pp-tabela-sub'>"+esc(recorteTexto)+" · gerado em "+quando+"</p>"
+      +"<table class='pp-tabela'><colgroup>"
+      +"<col style='width:9%'><col style='width:10%'><col style='width:27%'><col style='width:7%'>"
+      +"<col style='width:13%'><col style='width:9%'><col style='width:10%'><col style='width:8%'><col style='width:7%'>"
+      +"</colgroup><thead><tr><th>OM</th><th>Equipamento</th><th>Texto breve</th><th>Status SAP</th>"
+      +"<th>Fornecedor</th><th>Responsável</th><th class='num'>Custo plan.</th><th>Data prevista</th><th>Situação</th></tr></thead>"
+      +"<tbody>"+linhas+"</tbody></table>"
+      +"<p class='pp-fim'>Fim do detalhamento — "+esc(recorte)+".</p></section></td></tr></tbody></table>";
+  }
+  // ---------- escolha de formato: paisagem (aprovado) ou retrato ----------
+  var pgFormato="paisagem";
+  try{
+    var pgSalvo=window.localStorage.getItem("pgFormatoImpressao");
+    if(pgSalvo==="retrato"||pgSalvo==="paisagem")pgFormato=pgSalvo;
+  }catch(e){}
+  function pgAplicarFormato(f){
+    pgFormato=(f==="retrato")?"retrato":"paisagem";
+    document.body.classList.toggle("pg-retrato",pgFormato==="retrato");
+    var st=document.getElementById("pgPageStyle");
+    if(!st){st=document.createElement("style");st.id="pgPageStyle";document.head.appendChild(st);}
+    st.textContent="@page{size:A4 "+(pgFormato==="retrato"?"portrait":"landscape")
+      +";margin:10mm 10mm 12mm 10mm;"
+      +"@bottom-right{content:\"Página \" counter(page) \" de \" counter(pages);"
+      +"font:8pt system-ui,sans-serif;color:#607260}}";
+    try{window.localStorage.setItem("pgFormatoImpressao",pgFormato);}catch(e){}
+  }
+  function pgFecharEscolha(){
+    var ov=document.getElementById("pgFormatoOverlay");
+    if(ov)ov.remove();
+    document.removeEventListener("keydown",pgTeclaEscolha);
+  }
+  function pgTeclaEscolha(ev){if(ev.key==="Escape")pgFecharEscolha();}
+  function pgAbrirEscolha(){
+    pgFecharEscolha();
+    var escolhido=pgFormato;
+    var ov=document.createElement("div");
+    ov.id="pgFormatoOverlay";ov.className="pgf-overlay";
+    ov.innerHTML="<div class='pgf-caixa' role='dialog' aria-modal='true' aria-label='Formato de impressão'>"
+      +"<h2>Imprimir / Salvar PDF</h2>"
+      +"<p>Escolha o formato da folha A4. O painel se ajusta ao formato escolhido, "
+      +"respeitando os filtros ativos.</p>"
+      +"<div class='pgf-opcoes'>"
+      +"<button type='button' class='pgf-opcao' data-formato='paisagem'>"
+      +"<span class='pgf-folha paisagem'><i></i><em><b></b><b></b><b></b></em><b></b></span>"
+      +"<strong>Paisagem</strong><span>A4 deitado — apresentação</span></button>"
+      +"<button type='button' class='pgf-opcao' data-formato='retrato'>"
+      +"<span class='pgf-folha retrato'><i></i><em><b></b><b></b></em><b></b><b></b></span>"
+      +"<strong>Retrato</strong><span>A4 em pé — leitura</span></button>"
+      +"</div>"
+      +"<div class='pgf-acoes'>"
+      +"<button type='button' class='pgf-btn' id='pgfCancelar'>Cancelar</button>"
+      +"<button type='button' class='pgf-btn pgf-primario' id='pgfImprimir'></button>"
+      +"</div></div>";
+    document.body.appendChild(ov);
+    var btnImp=ov.querySelector("#pgfImprimir");
+    function marcar(){
+      ov.querySelectorAll(".pgf-opcao").forEach(function(b){
+        b.classList.toggle("pgf-sel",b.getAttribute("data-formato")===escolhido);
+      });
+      btnImp.textContent="Imprimir em "+escolhido;
+    }
+    ov.querySelectorAll(".pgf-opcao").forEach(function(b){
+      b.addEventListener("click",function(){escolhido=b.getAttribute("data-formato");marcar();});
+      b.addEventListener("dblclick",function(){escolhido=b.getAttribute("data-formato");confirmar();});
+    });
+    function confirmar(){
+      pgAplicarFormato(escolhido);
+      pgFecharEscolha();
+      montarImpressao();
+      setTimeout(function(){window.print();},60);
+    }
+    btnImp.addEventListener("click",confirmar);
+    ov.querySelector("#pgfCancelar").addEventListener("click",pgFecharEscolha);
+    ov.addEventListener("click",function(ev){if(ev.target===ov)pgFecharEscolha();});
+    document.addEventListener("keydown",pgTeclaEscolha);
+    marcar();
+    btnImp.focus();
+  }
+  pgAplicarFormato(pgFormato);
+  window.pgImprimir=function(){pgAbrirEscolha();};
+  window.addEventListener("beforeprint",function(){pgAplicarFormato(pgFormato);montarImpressao();});
   render();
 }
 
@@ -9843,7 +10064,167 @@ table.pg-tabela{border-collapse:collapse;width:100%;min-width:980px;font-size:13
  #pgDetalhe dl{grid-template-columns:1fr 1fr}
  .pg-header h1{font-size:16px}.pg-toolbar{padding:8px 10px}
 }
-@media print{.pg-toolbar,.pg-filtros,#pgChips,#pgTip,.pg-tabela-dica{display:none!important}.pg-table-wrap{max-height:none;overflow:visible}body{background:#fff}}
+/* ===== PDF / impressão: A4 paisagem, 1 página executiva + tabela ===== */
+#pgPrint{display:none}
+@page{size:A4 landscape;margin:10mm 10mm 12mm 10mm;
+  @bottom-right{content:"Página " counter(page) " de " counter(pages);font:8pt system-ui,sans-serif;color:#607260}}
+@media print{
+  body{background:#fff}
+  .pg-header,.pg-toolbar,.pg-container,#pgTip{display:none!important}
+  #pgPrint{display:block;font-size:9pt;color:#1b2a1e}
+  /* cabeçalho repetido em TODAS as páginas, logo Taboca padrão 105x32 */
+  .pp-folha{width:100%;border-collapse:collapse}
+  .pp-folha>thead{display:table-header-group}
+  .pp-folha>tfoot{display:table-footer-group}
+  .pp-folha>thead>tr>td{padding:0 0 3mm}
+  .pp-folha>tfoot>tr>td{padding:2.5mm 0 0}
+  .pp-folha>tbody>tr>td{padding:0}
+  .pp-topo{height:12mm;background:#14532d;color:#fff;
+    display:flex;align-items:center;gap:5mm;padding:0 4mm;border-radius:2mm;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-topo img{width:105px;height:32px;object-fit:contain;background:#fff;border-radius:4px;padding:2px;flex:none}
+  .pp-topo-titulo{font-size:12.5pt;font-weight:800;line-height:1.15}
+  .pp-topo-sub{font-size:8pt;opacity:.88}
+  .pp-topo-data{margin-left:auto;text-align:right;font-size:8pt;opacity:.92;white-space:nowrap}
+  .pp-rodape{font-size:7.5pt;color:#607260;
+    display:flex;justify-content:space-between;gap:6mm}
+  /* página executiva */
+  .pp-exec{height:163mm;overflow:hidden;page-break-after:always}
+  .pp-recorte{display:flex;align-items:center;gap:4mm;margin:0 0 3mm}
+  .pp-recorte strong{font-size:13pt;color:#14532d}
+  .pp-recorte span{font-size:9pt;color:#33502f;background:#e8f5e9;border:1px solid #a5d6a7;
+    border-radius:999px;padding:1mm 3.5mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-alerta{background:#ffebee;border:1.2px solid #c62828;color:#7f1010;border-radius:2mm;
+    padding:2mm 4mm;font-size:9.5pt;margin-bottom:3mm;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-kpis{display:grid;grid-template-columns:repeat(8,1fr);gap:2.5mm;margin-bottom:3.5mm}
+  .pp-kpi{border:1px solid #c8d8c8;border-top:4px solid var(--cor,#14532d);border-radius:2mm;
+    padding:2.2mm 1mm;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-kpi .v{display:block;font-size:14pt;font-weight:800;white-space:nowrap}
+  .pp-kpi .v.menor{font-size:10.5pt;padding-top:1.6mm}
+  .pp-kpi .l{display:block;font-size:7.5pt;font-weight:700;color:#33502f;margin-top:.6mm}
+  .pp-kpi .s{display:block;font-size:7pt;color:#607260}
+  .pp-grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:3mm}
+  .pp-panel{border:1px solid #c8d8c8;border-radius:2mm;padding:2.5mm 3mm;height:56mm;overflow:hidden}
+  .pp-panel h3{margin:0 0 2mm;font-size:9.5pt;color:#14532d}
+  .pp-barra{display:grid;grid-template-columns:minmax(24mm,1.25fr) 1.6fr auto 8mm;gap:2mm;
+    align-items:center;font-size:8pt;padding:.85mm 0}
+  .pp-barra-rotulo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pp-trilha{background:#e3ece3;border-radius:1mm;height:3.4mm;overflow:hidden;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-trilha i{display:block;height:100%;background:linear-gradient(90deg,#2e7d32,#66bb6a);
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-barra small{text-align:right;color:#607260}
+  .pp-donut{display:flex;gap:4mm;align-items:center}
+  .pp-donut svg{width:36mm;height:36mm;flex:none}
+  .pp-legenda{flex:1;display:grid;gap:1.2mm;font-size:8.5pt}
+  .pp-legenda div{display:grid;grid-template-columns:3.5mm 1fr auto 9mm;gap:2mm;align-items:center}
+  .pp-legenda i{width:3.2mm;height:3.2mm;border-radius:.8mm;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-legenda small{text-align:right;color:#607260}
+  .pp-colunas{display:flex;gap:1.5mm;align-items:flex-end;height:38mm;padding-top:2mm}
+  .pp-coluna{flex:1;display:flex;flex-direction:column;align-items:center;gap:1mm;height:100%;min-width:0}
+  .pp-coluna b{font-size:8pt}
+  .pp-coluna-trilha{flex:1;width:min(9mm,85%);background:#e3ece3;border-radius:1mm 1mm 0 0;
+    display:flex;align-items:flex-end;overflow:hidden;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-coluna-trilha i{display:block;width:100%;background:linear-gradient(180deg,#66bb6a,#2e7d32);
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-coluna span{font-size:6.5pt;color:#4a5d4a;white-space:nowrap}
+  .pp-destaques{margin:0;padding-left:4.5mm;font-size:9pt;line-height:1.55}
+  .pp-vazio{color:#607260;font-size:8.5pt;padding:4mm 0}
+  /* tabela detalhada */
+  .pp-tabela-titulo{font-size:12pt;font-weight:800;color:#14532d;margin:0 0 1mm}
+  .pp-tabela-sub{font-size:8.5pt;color:#4a5d4a;margin:0 0 3mm}
+  table.pp-tabela{border-collapse:collapse;width:100%;font-size:7.3pt;line-height:1.3;table-layout:fixed}
+  .pp-tabela thead{display:table-header-group}
+  .pp-tabela th{background:#14532d;color:#fff;text-align:left;padding:1.8mm 1.6mm;font-size:7.8pt;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-tabela td{padding:1mm 1.5mm;border-bottom:1px solid #dfe9df;vertical-align:top;
+    overflow-wrap:anywhere}
+  .pp-tabela tr{page-break-inside:avoid}
+  .pp-tabela .num{text-align:right;white-space:nowrap}
+  .pp-badge{color:#fff;border-radius:999px;padding:.5mm 2.2mm;font-size:7pt;font-weight:700;
+    white-space:nowrap;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .pp-fim{font-size:8pt;color:#607260;text-align:center;margin-top:4mm}
+}
+/* ===== Escolha de formato (paisagem/retrato) + PDF A4 retrato =====
+   Paisagem permanece exatamente como aprovado; retrato só sobrescreve
+   sob body.pg-retrato. A orientação da folha é trocada via @page
+   dinâmico (#pgPageStyle) conforme a escolha. */
+/* --- janelinha de escolha (tela) --- */
+.pgf-overlay{position:fixed;inset:0;background:rgba(10,30,16,.55);z-index:9999;
+  display:flex;align-items:center;justify-content:center;padding:16px}
+.pgf-caixa{background:#fff;border-radius:14px;max-width:520px;width:100%;
+  padding:22px 22px 18px;box-shadow:0 18px 50px rgba(0,0,0,.35);
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#1b2a1e}
+.pgf-caixa h2{margin:0 0 4px;font-size:19px;color:#14532d}
+.pgf-caixa p{margin:0 0 16px;font-size:13.5px;color:#4a5d4a}
+.pgf-opcoes{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.pgf-opcao{border:2px solid #c8d8c8;border-radius:12px;background:#f7faf7;
+  padding:16px 10px 13px;cursor:pointer;text-align:center;font:inherit}
+.pgf-opcao:hover{border-color:#66bb6a}
+.pgf-opcao.pgf-sel{border-color:#14532d;background:#e8f5e9;
+  box-shadow:0 0 0 2px #a5d6a7 inset}
+.pgf-folha{margin:0 auto 11px;background:#fff;border:1.5px solid #9db89d;
+  border-radius:3px;box-shadow:0 3px 9px rgba(20,60,30,.18);
+  display:flex;flex-direction:column;gap:4px;padding:7px 8px;box-sizing:border-box}
+.pgf-folha.paisagem{width:118px;height:84px}
+.pgf-folha.retrato{width:84px;height:118px}
+.pgf-folha i{display:block;background:#14532d;border-radius:2px;height:9px;flex:none}
+.pgf-folha b{display:block;background:#cfe3cf;border-radius:2px;flex:1}
+.pgf-folha em{display:flex;gap:4px;flex:1.4}
+.pgf-folha em b{flex:1}
+.pgf-opcao strong{display:block;font-size:16px;color:#14532d}
+.pgf-opcao span{display:block;font-size:12px;color:#607260;margin-top:2px}
+.pgf-acoes{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+.pgf-btn{border:1.5px solid #9db89d;background:#fff;color:#33502f;border-radius:9px;
+  padding:10px 18px;font:inherit;font-size:14.5px;font-weight:700;cursor:pointer}
+.pgf-btn.pgf-primario{background:#14532d;border-color:#14532d;color:#fff}
+.pgf-btn.pgf-primario:hover{background:#1b6b3a}
+@media (max-width:460px){.pgf-opcoes{grid-template-columns:1fr 1fr;gap:10px}
+  .pgf-folha.paisagem{width:104px;height:74px}.pgf-folha.retrato{width:74px;height:104px}}
+@media print{
+  .pgf-overlay{display:none!important}
+  /* --- retrato A4: mesmo conteúdo, adaptado --- */
+  body.pg-retrato #pgPrint{font-size:8.6pt}
+  body.pg-retrato .pp-topo{gap:3.5mm;padding:0 3mm}
+  body.pg-retrato .pp-topo-titulo{font-size:11pt}
+  body.pg-retrato .pp-topo-sub{font-size:7.5pt}
+  body.pg-retrato .pp-exec{height:auto;overflow:visible;page-break-after:always}
+  body.pg-retrato .pp-recorte{flex-wrap:wrap;gap:2mm 3mm}
+  body.pg-retrato .pp-recorte strong{font-size:12pt}
+  body.pg-retrato .pp-kpis{grid-template-columns:repeat(4,1fr);gap:2.2mm;margin-bottom:3mm}
+  body.pg-retrato .pp-kpi{padding:2mm .8mm}
+  body.pg-retrato .pp-kpi .v{font-size:13pt}
+  body.pg-retrato .pp-kpi .v.menor{font-size:10pt}
+  body.pg-retrato .pp-grid{grid-template-columns:1fr 1fr;gap:2.6mm}
+  body.pg-retrato .pp-panel{height:53mm;padding:2.2mm 2.6mm;page-break-inside:avoid}
+  body.pg-retrato .pp-panel h3{font-size:9pt;margin-bottom:1.6mm}
+  body.pg-retrato .pp-barra{grid-template-columns:minmax(16mm,1.05fr) 1.35fr auto 7mm;
+    gap:1.6mm;font-size:7.6pt;padding:.75mm 0}
+  body.pg-retrato .pp-donut{gap:3mm}
+  body.pg-retrato .pp-donut svg{width:31mm;height:31mm}
+  body.pg-retrato .pp-legenda{font-size:8pt;gap:1mm}
+  body.pg-retrato .pp-colunas{height:35mm}
+  body.pg-retrato .pp-coluna span{font-size:6pt}
+  body.pg-retrato .pp-destaques{font-size:8.4pt;line-height:1.45}
+  body.pg-retrato table.pp-tabela{font-size:6.8pt;line-height:1.28}
+  /* larguras das colunas no retrato (sobrepõem as do paisagem) */
+  body.pg-retrato .pp-tabela col:nth-child(1){width:10%!important}
+  body.pg-retrato .pp-tabela col:nth-child(2){width:11%!important}
+  body.pg-retrato .pp-tabela col:nth-child(3){width:21%!important}
+  body.pg-retrato .pp-tabela col:nth-child(4){width:8%!important}
+  body.pg-retrato .pp-tabela col:nth-child(5){width:12%!important}
+  body.pg-retrato .pp-tabela col:nth-child(6){width:9%!important}
+  body.pg-retrato .pp-tabela col:nth-child(7){width:10%!important}
+  body.pg-retrato .pp-tabela col:nth-child(8){width:9%!important}
+  body.pg-retrato .pp-tabela col:nth-child(9){width:10%!important}
+  body.pg-retrato .pp-tabela th{padding:1.5mm 1.2mm;font-size:7.3pt}
+  body.pg-retrato .pp-tabela td{padding:.9mm 1.2mm}
+  body.pg-retrato .pp-badge{font-size:6.5pt;padding:.4mm 1.6mm;white-space:normal;
+    display:inline-block;text-align:center;line-height:1.15}
+}
 </style>
 `
     + "</head><body>"
@@ -9859,7 +10240,7 @@ table.pg-tabela{border-collapse:collapse;width:100%;min-width:980px;font-size:13
   <span id="pgRtStatus">🟢 Última atualização: —</span>
   <button type="button" class="pg-btn" id="pgAtualizar">Atualizar agora</button>
   <button type="button" class="pg-btn" onclick="window.close()">Fechar</button>
-  <button type="button" class="pg-btn pg-btn-primary" onclick="window.print()">🖨️ Imprimir / Salvar PDF</button>
+  <button type="button" class="pg-btn pg-btn-primary" onclick="pgImprimir()">🖨️ Imprimir / Salvar PDF</button>
 </div>
 <div class="pg-container">
   <div class="pg-filtros" aria-label="Filtros do painel">
@@ -9904,6 +10285,7 @@ table.pg-tabela{border-collapse:collapse;width:100%;min-width:980px;font-size:13
 
   <p class="pg-footer">Painel gerado automaticamente pelo sistema Follow-up de Manutenção Corretiva — Mineração Taboca S.A. · Os filtros valem só nesta janela e não alteram nenhum registro.</p>
 </div>
+<div id="pgPrint"></div>
 <div id="pgTip" role="tooltip"></div>
 `
     + "<script>window.__PG_DATA__=" + dadosJson + ";"
