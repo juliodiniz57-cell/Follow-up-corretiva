@@ -7989,6 +7989,7 @@ async function supabaseSalvarRegistro(registro, existente) {
     throw new Error("o Supabase não confirmou a inclusão. Verifique a política RLS de INSERT da tabela " + SUPABASE_TABLE);
   }
   registrarSchema(body);
+  await removerExcluidoServidor(registro.ordem);
   return rowToRegistro(body[0]);
 }
 
@@ -8058,6 +8059,17 @@ async function buscarExcluidosServidor() {
     const rows = await supabaseRequest(EXCLUIDOS_TABLE + "?select=ordem");
     return new Set((rows || []).map(r => String(r.ordem || "").trim().toLowerCase()).filter(Boolean));
   } catch(e) { return new Set(); }
+}
+async function removerExcluidoServidor(ordem) {
+  // Restaurar da lixeira ou relancar uma OM excluida precisa tirar a marca
+  // do servidor, senao o proximo ciclo de sincronizacao filtra o registro
+  // de novo. Tabela ainda nao criada: retorna false e nada quebra.
+  try {
+    await supabaseRequest(EXCLUIDOS_TABLE + "?ordem=eq." + encodeURIComponent(String(ordem || "").trim()), {
+      method: "DELETE", headers: supabaseHeaders({"Prefer":"return=minimal"})
+    });
+    return true;
+  } catch(e) { return false; }
 }
 async function registrarExcluidoServidor(registro) {
   try {
@@ -10617,8 +10629,13 @@ document.addEventListener("DOMContentLoaded",()=>{
     safeSetItem(LIXEIRA_KEY, JSON.stringify(lista));
     if (!registros.some(r => chaveRegistro(r) === chaveRegistro(item.registro))) registros.unshift(item.registro);
     refresh(); atualizarBarraStatusSync();
-    if (syncId) syncEnviar();
-    alert("OM " + (item.registro.ordem||"") + " restaurada" + (syncId ? " e enviada ao servidor." : " neste aparelho."));
+    (async () => {
+      let marcaRemovida = true;
+      if (syncId) marcaRemovida = await removerExcluidoServidor(item.registro.ordem);
+      if (syncId) await syncEnviar();
+      alert("OM " + (item.registro.ordem||"") + " restaurada" + (syncId ? " e enviada ao servidor." : " neste aparelho.") +
+        (syncId && !marcaRemovida ? "\n\nAviso: nao consegui tirar a marca de excluido no servidor; se ela sumir no proximo ciclo, avise o planejador." : ""));
+    })();
   });
   document.getElementById("btnSyncAlertNow").addEventListener("click",syncAgora);
   document.getElementById("btnSyncAlertBackup").addEventListener("click",exportarBackupLocal);
